@@ -1,0 +1,77 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Showcase</title><link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#14213d">
+<style>
+:root{--bg:#14213d;--card:#1f3158;--ink:#f4f6fb;--soft:#a9b6d3;--hi:#ffb703}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif;padding:env(safe-area-inset-top) 12px 70px}
+h1{padding:20px 2px 14px;font-size:28px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.grid video{width:100%;aspect-ratio:9/16;object-fit:cover;background:var(--card);border-radius:10px;display:block}
+.tile{border:0;background:none;padding:0;cursor:pointer}
+p{color:var(--soft);padding:8px 2px}
+button,label.btn,input{font:inherit;border:0;border-radius:8px;padding:10px 12px;background:var(--card);color:var(--ink)}
+.main{background:var(--hi)!important;color:#14213d!important;font-weight:700}
+#dot{position:fixed;right:6px;bottom:calc(6px + env(safe-area-inset-bottom));width:44px;height:44px;background:none}
+#dot::after{content:"";display:block;width:8px;height:8px;margin:auto;border-radius:50%;background:var(--soft);opacity:.5}
+.row{display:flex;gap:10px;margin:10px 0;align-items:flex-start}
+.row video{width:70px;height:100px;object-fit:cover;border-radius:8px;background:var(--card)}
+.acts{display:flex;flex-wrap:wrap;gap:6px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+dialog{margin:auto;background:var(--bg);color:var(--ink);border:1px solid var(--card);border-radius:14px;padding:18px;max-width:94vw}
+dialog::backdrop{background:#000d}
+#player video{max-width:100%;max-height:75vh;display:block;margin-bottom:10px}
+[hidden]{display:none!important}
+</style></head><body>
+<main id="pub"><h1 id="title"></h1><div class="grid" id="grid"></div><p id="empty" hidden>No videos yet.</p></main>
+<main id="admin" hidden><h1>Control panel</h1>
+<div class="bar"><label class="btn main">Add videos<input id="add" type="file" accept="video/*" multiple hidden></label>
+<button id="rename">Change title</button><button id="pinbtn">Change PIN</button><button id="lock">Lock</button></div>
+<p id="msg">These are copies. Keep the originals on your phone.</p><div id="list"></div></main>
+<button id="dot" aria-label="Settings"></button>
+<dialog id="gate"><form method="dialog"><input id="pin" type="password" inputmode="numeric" placeholder="PIN" autocomplete="off"> <button class="main" value="ok">Open</button></form></dialog>
+<dialog id="player"><video controls playsinline controlslist="nodownload"></video><form method="dialog"><button>Close</button></form></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const get=(k,d)=>{try{return localStorage.getItem(k)||d}catch{return d}};
+let db,urls=[],picking=false;
+const open=new Promise((ok,no)=>{const r=indexedDB.open('showcase',1);
+r.onupgradeneeded=()=>r.result.createObjectStore('v',{keyPath:'id'});r.onsuccess=()=>ok(db=r.result);r.onerror=no});
+const tx=(mode,fn)=>new Promise((ok,no)=>{const t=db.transaction('v',mode),q=fn(t.objectStore('v'));t.oncomplete=()=>ok(q.result);t.onabort=t.onerror=()=>no(t.error)});
+const all=async()=>(await tx('readonly',s=>s.getAll())).sort((a,b)=>a.order-b.order);
+const put=v=>tx('readwrite',s=>s.put(v));
+function el(tag,text,fn){const e=document.createElement(tag);if(text)e.textContent=text;if(fn)e.onclick=fn;return e}
+function thumb(v){const e=el('video'),u=URL.createObjectURL(v.blob);urls.push(u);e.src=u+'#t=0.5';e.preload='metadata';e.muted=true;e.playsInline=true;return [e,u]}
+async function draw(){
+ const items=await all();urls.forEach(URL.revokeObjectURL);urls=[];
+ $('title').textContent=get('title','My Showcase');$('grid').replaceChildren();$('list').replaceChildren();
+ const shown=items.filter(v=>!v.hidden);$('empty').hidden=shown.length>0;
+ shown.forEach(v=>{const[t,u]=thumb(v),b=el('button','',()=>{const p=$('player').querySelector('video');p.src=u;$('player').showModal();p.play()});b.className='tile';b.append(t);$('grid').append(b)});
+ if($('admin').hidden)return;
+ items.forEach((v,i)=>{const row=el('div'),box=el('div'),a=el('div'),[t,u]=thumb(v);row.className='row';a.className='acts';
+  const move=async d=>{const o=items[i+d];if(!o)return;[v.order,o.order]=[o.order,v.order];await put(v);await put(o);draw()};
+  a.append(el('button','Up',()=>move(-1)),el('button','Down',()=>move(1)),
+  el('button',v.hidden?'Show to public':'Hide',async()=>{v.hidden=!v.hidden;await put(v);draw()}),
+  el('button','Save to phone',()=>{const l=el('a');l.href=u;l.download=v.name;l.click()}),
+  el('button','Remove',async()=>{if(confirm('Remove this copy from the showcase?')){await tx('readwrite',s=>s.delete(v.id));draw()}}));
+  box.append(el('p',v.name+(v.hidden?' (hidden)':'')),a);row.append(t,box);$('list').append(row)});
+}
+function show(admin){$('admin').hidden=!admin;$('pub').hidden=admin;$('dot').hidden=admin;if($('player').open)$('player').close();draw()}
+$('player').onclose=()=>$('player').querySelector('video').pause();
+$('dot').onclick=()=>{$('pin').value='';$('gate').returnValue='';$('gate').showModal()};
+$('gate').onclose=()=>{if($('gate').returnValue!=='ok')return;if($('pin').value===get('pin','8042'))show(true)};
+$('lock').onclick=()=>show(false);
+$('add').onclick=()=>picking=true;
+$('add').oncancel=()=>picking=false;
+$('add').onchange=async e=>{picking=false;let n=Date.now(),done=0;const files=[...e.target.files];
+ navigator.storage?.persist?.();
+ try{for(const f of files){$('msg').textContent=`Saving ${done+1} of ${files.length}…`;await put({id:n,order:n++,name:f.name,blob:f,hidden:false});done++}$('msg').textContent=`Saved ${done}. Keep the originals on your phone.`}
+ catch{$('msg').textContent=`Saved ${done} of ${files.length}. Phone storage may be full.`}
+ e.target.value='';draw()};
+$('rename').onclick=()=>{const t=prompt('Gallery title',get('title','My Showcase'));if(t){localStorage.setItem('title',t);draw()}};
+$('pinbtn').onclick=()=>{const p=prompt('New PIN (4 or more digits)');if(p===null)return;if(/^\d{4,}$/.test(p)){localStorage.setItem('pin',p);$('msg').textContent='PIN changed.'}else $('msg').textContent='PIN not changed. Use 4 or more digits.'};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&!picking&&!$('admin').hidden)show(false)});
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+open.then(draw).catch(()=>{$('empty').hidden=false;$('empty').textContent='Storage is blocked. Open this in Chrome, not in private mode.'});
+</script></body></html>
